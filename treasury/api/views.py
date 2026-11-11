@@ -28,6 +28,7 @@ from .filters import (
 )
 from .permissions import CanChangeBankTransaction
 from .serializers import (
+    BankTransactionDetailSerializer,
     BankTransactionSerializer,
     BulkChargeSerializer,
     ChargeSerializer,
@@ -168,6 +169,11 @@ class BankTransactionViewSet(mixins.UpdateModelMixin, viewsets.ReadOnlyModelView
     filterset_class = BankTransactionFilter
     search_fields = ("bank_receipt", "concept")
 
+    def get_serializer_class(self):
+        if self.action == "retrieve":
+            return BankTransactionDetailSerializer
+        return super().get_serializer_class()
+
     def filter_queryset(self, queryset):
         queryset = super().filter_queryset(queryset)
         return queryset.order_by(*queryset.query.order_by, "pk")
@@ -246,6 +252,10 @@ class BankTransactionViewSet(mixins.UpdateModelMixin, viewsets.ReadOnlyModelView
 
     def get_queryset(self):
         queryset = super().get_queryset()
+        if self.action == "retrieve":
+            queryset = queryset.select_related(
+                "related_bank_transaction"
+            ).prefetch_related("refunds")
         return (
             queryset.select_for_update(of=("self",))
             if self.request.method == "PATCH"

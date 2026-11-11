@@ -65,6 +65,15 @@ class BankTransaction(models.Model):
     description = models.TextField("descripción", blank=True)
     metadata = models.JSONField("metadatos", default=dict, blank=True)
     is_reviewed = models.BooleanField("revisado", default=False)
+    is_refund = models.BooleanField("devolución SPEI", default=False)
+    related_bank_transaction = models.ForeignKey(
+        "self",
+        verbose_name="egreso relacionado",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="refunds",
+    )
 
     class Meta:
         verbose_name = "movimiento bancario"

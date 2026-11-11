@@ -94,6 +94,10 @@ class TreasuryAPITests(TestCase):
                     "description",
                     "metadata",
                     "is_reviewed",
+                    "is_refund",
+                    "related_bank_transaction",
+                    "related_bank_transaction_detail",
+                    "refunds",
                 },
             ),
             (

@@ -106,6 +106,8 @@ class BankTransactionSerializer(serializers.ModelSerializer):
             "description",
             "metadata",
             "is_reviewed",
+            "is_refund",
+            "related_bank_transaction",
         )
         read_only_fields = (
             "id",
@@ -118,13 +120,35 @@ class BankTransactionSerializer(serializers.ModelSerializer):
             "account_balance",
             "concept",
             "metadata",
+            "is_refund",
         )
+
+    def validate_house(self, value):
+        if self.instance.is_refund and value is not None:
+            raise serializers.ValidationError(
+                "No se puede asignar una casa a una devolución SPEI."
+            )
+        return value
+
+    def validate_related_bank_transaction(self, value):
+        if (
+            not self.instance.is_refund
+            or self.instance.line_type != BankTransaction.LineType.CREDIT
+        ):
+            raise serializers.ValidationError(
+                "El vínculo solo se puede asignar desde una devolución SPEI."
+            )
+        if value is not None and value.line_type != BankTransaction.LineType.DEBIT:
+            raise serializers.ValidationError("Selecciona un movimiento de tipo DEBIT.")
+        return value
 
     def to_internal_value(self, data):
         if isinstance(data, Mapping) and self.instance is not None:
             allowed = {"description", "is_reviewed"}
             if self.instance.line_type == BankTransaction.LineType.CREDIT:
                 allowed.add("house")
+                if self.instance.is_refund:
+                    allowed.add("related_bank_transaction")
             else:
                 allowed.add("expense_type")
             forbidden = set(data) - allowed
@@ -136,3 +160,23 @@ class BankTransactionSerializer(serializers.ModelSerializer):
                     }
                 )
         return super().to_internal_value(data)
+
+
+class BankTransactionReferenceSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = BankTransaction
+        fields = ("id", "line_type", "transaction_timestamp", "amount", "concept")
+
+
+class BankTransactionDetailSerializer(BankTransactionSerializer):
+    related_bank_transaction_detail = BankTransactionReferenceSerializer(
+        source="related_bank_transaction", read_only=True
+    )
+    refunds = BankTransactionReferenceSerializer(many=True, read_only=True)
+
+    class Meta(BankTransactionSerializer.Meta):
+        fields = (
+            *BankTransactionSerializer.Meta.fields,
+            "related_bank_transaction_detail",
+            "refunds",
+        )

@@ -223,6 +223,10 @@ def read_bank_zip(upload, bank_account):
             amount=_money(debit or credit, row_number),
             balance=_money(balance, row_number, balance=True),
             concept=concept,
+            is_refund=(
+                line_type == BankTransaction.LineType.CREDIT
+                and concept.startswith("Devolución de SPEI")
+            ),
         )
         try:
             record.full_clean(validate_unique=False, validate_constraints=False)
@@ -260,7 +264,10 @@ def import_bank_zip(upload):
                     bank_account=record.bank_account,
                     bank_receipt=record.bank_receipt,
                     line_type=record.line_type,
-                    defaults={field: getattr(record, field) for field in BANK_FIELDS},
+                    defaults={
+                        **{field: getattr(record, field) for field in BANK_FIELDS},
+                        "is_refund": record.is_refund,
+                    },
                 )
                 if created:
                     inserted += 1
@@ -285,12 +292,23 @@ def import_bank_zip(upload):
                                 ],
                             }
                         )
-                    elif existing.concept != record.concept:
-                        existing.concept = record.concept
-                        existing.save(update_fields=["concept"])
-                        updated += 1
                     else:
-                        skipped += 1
+                        changed = []
+                        if existing.concept != record.concept:
+                            existing.concept = record.concept
+                            changed.append("concept")
+                        if record.is_refund:
+                            if not existing.is_refund:
+                                existing.is_refund = True
+                                changed.append("is_refund")
+                            if existing.house_id is not None:
+                                existing.house = None
+                                changed.append("house")
+                        if changed:
+                            existing.save(update_fields=changed)
+                            updated += 1
+                        else:
+                            skipped += 1
             if conflicts:
                 raise BankImportError(
                     "Existen movimientos con datos bancarios diferentes. No se insertó ningún movimiento.",
@@ -306,11 +324,13 @@ def import_bank_zip(upload):
                         | Q(metadata__assignment_source="historical_core"),
                         line_type=BankTransaction.LineType.CREDIT,
                         house__isnull=False,
+                        is_refund=False,
                     ).select_related("house")
                 )
                 for bank in new_records:
                     bank.metadata.update(parse_bank_concept(bank.concept, houses))
-                    assign_house(bank, houses, evidence)
+                    if not bank.is_refund:
+                        assign_house(bank, houses, evidence)
                     bank.description = update_automatic_notes(
                         bank.description, bank.metadata
                     )

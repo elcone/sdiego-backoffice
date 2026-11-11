@@ -518,16 +518,43 @@ class BankImportTests(TestCase):
         with (Path(settings.BASE_DIR) / "resources/RCM1793293487232.zip").open(
             "rb"
         ) as upload:
+            imported = {
+                (row.bank_receipt, row.line_type)
+                for row in read_bank_zip(upload, canonical_bank_account())
+            }
+        expected = []
+        refunds = 0
+        for row in before:
+            if (
+                (row["bank_receipt"], row["line_type"]) in imported
+                and row["line_type"] == "CREDIT"
+                and row["concept"].startswith("Devolución de SPEI")
+            ):
+                row = {**row, "is_refund": True, "house_id": None}
+                refunds += 1
+            expected.append(row)
+        with (Path(settings.BASE_DIR) / "resources/RCM1793293487232.zip").open(
+            "rb"
+        ) as upload:
             self.assertEqual(
                 import_bank_zip(upload),
                 {
                     "found_count": 122,
                     "inserted_count": 0,
-                    "skipped_count": 122,
-                    "updated_count": 0,
+                    "skipped_count": 122 - refunds,
+                    "updated_count": refunds,
                 },
             )
-        self.assertEqual(list(BankTransaction.objects.order_by("pk").values()), before)
+        self.assertEqual(
+            list(BankTransaction.objects.order_by("pk").values()), expected
+        )
+        with (Path(settings.BASE_DIR) / "resources/RCM1793293487232.zip").open(
+            "rb"
+        ) as upload:
+            self.assertEqual(import_bank_zip(upload)["skipped_count"], 122)
+        self.assertEqual(
+            list(BankTransaction.objects.order_by("pk").values()), expected
+        )
 
     def test_canonical_account_requires_one_existing_account(self):
         self.assertEqual(canonical_bank_account(), self.seed.bank_account)
