@@ -20,7 +20,13 @@ class SummaryTests(TestCase):
         self.kind = ChargeType.objects.create(name="Cuota")
         self.house = House.objects.create(number=6101)
 
-    def bank(self, amount, line_type="CREDIT", timestamp="2026-11-03T12:00:00+00:00", **values):
+    def bank(
+        self,
+        amount,
+        line_type="CREDIT",
+        timestamp="2026-11-03T12:00:00+00:00",
+        **values,
+    ):
         self.sequence += 1
         return BankTransaction.objects.create(
             bank_account=values.pop("bank_account", "001"),
@@ -35,8 +41,11 @@ class SummaryTests(TestCase):
 
     def charge(self, house, amount, period=date(2026, 11, 1)):
         return Charge.objects.create(
-            house=house, charge_type=self.kind, amount=amount,
-            period=period, due_date=date(2026, 11, 15),
+            house=house,
+            charge_type=self.kind,
+            amount=amount,
+            period=period,
+            due_date=date(2026, 11, 15),
         )
 
     def summary(self, now=datetime(2026, 11, 3, 12, tzinfo=UTC)):
@@ -47,11 +56,18 @@ class SummaryTests(TestCase):
 
     def test_empty_data_and_authentication_read_only(self):
         data = self.summary()
-        self.assertEqual(data, {
-            "income": "0.00", "expense": "0.00", "receivable": "0.00",
-            "pending_expenses": "0.00", "top_houses": [], "top_expenses": [],
-            "unrecognized_income": "0.00",
-        })
+        self.assertEqual(
+            data,
+            {
+                "income": "0.00",
+                "expense": "0.00",
+                "receivable": "0.00",
+                "pending_expenses": "0.00",
+                "top_houses": [],
+                "top_expenses": [],
+                "unrecognized_income": "0.00",
+            },
+        )
         self.assertEqual(self.client.post("/api/summary/", {}).status_code, 405)
         self.client.force_authenticate(None)
         self.assertEqual(self.client.get("/api/summary/").status_code, 403)
@@ -61,20 +77,27 @@ class SummaryTests(TestCase):
         self.bank("-5.00", "DEBIT", balance="100.25")
         self.bank("-1.00", "COMMISSION", balance="99.25")
         self.bank("10.00", bank_account="002", balance="50.50")
-        self.bank("1.00", timestamp="2026-10-01T00:00:00+00:00",
-                  bank_account="002", balance="999.00")
+        self.bank(
+            "1.00",
+            timestamp="2026-10-01T00:00:00+00:00",
+            bank_account="002",
+            balance="999.00",
+        )
         data = self.client.get("/api/bank-transaction/summary/").json()
         self.assertEqual(Decimal(data["balance"]), Decimal("149.75"))
 
-    def test_unrecognized_income_sums_all_history_regardless_of_review(self):
+    def test_unrecognized_income_sums_unreviewed_credits_without_house_across_history(
+        self,
+    ):
         self.bank("10.25", timestamp="2025-01-01T12:00:00+00:00", is_reviewed=True)
         self.bank("20.50", is_reviewed=False)
+        self.bank("5.25", timestamp="2025-01-01T12:00:00+00:00", is_reviewed=False)
         self.bank("30.75", timestamp="2099-01-01T12:00:00+00:00", is_reviewed=True)
         self.bank("999.00", house=self.house)
         for line_type in ("DEBIT", "COMMISSION", "COMMISSION_VAT"):
             self.bank("100.00", line_type)
         before = list(BankTransaction.objects.order_by("pk").values())
-        self.assertEqual(self.summary()["unrecognized_income"], "61.50")
+        self.assertEqual(self.summary()["unrecognized_income"], "25.75")
         self.assertEqual(list(BankTransaction.objects.order_by("pk").values()), before)
 
     def test_unrecognized_income_is_zero_without_matching_transactions(self):
@@ -84,7 +107,9 @@ class SummaryTests(TestCase):
             self.bank("100.00", line_type)
         self.assertEqual(self.summary()["unrecognized_income"], "0.00")
 
-    def test_month_boundaries_use_configured_timezone_and_include_all_egress_types(self):
+    def test_month_boundaries_use_configured_timezone_and_include_all_egress_types(
+        self,
+    ):
         self.bank("999.00", timestamp="2026-11-01T05:59:59+00:00")
         self.bank("10.25", timestamp="2026-11-01T06:00:00+00:00")
         self.bank("20.50", timestamp="2026-12-01T05:59:59+00:00")
@@ -102,15 +127,25 @@ class SummaryTests(TestCase):
 
     def test_december_and_leap_february_calendar_boundaries(self):
         for now, start, end in [
-            (datetime(2026, 12, 15, tzinfo=UTC), "2026-12-01T06:00:00+00:00", "2027-01-01T06:00:00+00:00"),
-            (datetime(2028, 2, 15, tzinfo=UTC), "2028-02-01T06:00:00+00:00", "2028-03-01T06:00:00+00:00"),
+            (
+                datetime(2026, 12, 15, tzinfo=UTC),
+                "2026-12-01T06:00:00+00:00",
+                "2027-01-01T06:00:00+00:00",
+            ),
+            (
+                datetime(2028, 2, 15, tzinfo=UTC),
+                "2028-02-01T06:00:00+00:00",
+                "2028-03-01T06:00:00+00:00",
+            ),
         ]:
             with self.subTest(now=now):
                 self.bank("10.00", timestamp=start)
                 self.bank("999.00", timestamp=end)
                 self.assertEqual(self.summary(now)["income"], "10.00")
 
-    def test_pending_expenses_is_all_time_unclassified_or_unreviewed_without_duplicates(self):
+    def test_pending_expenses_is_all_time_unclassified_or_unreviewed_without_duplicates(
+        self,
+    ):
         kind = ExpenseType.objects.create(name="Mantenimiento")
         self.bank("-10.00", "DEBIT", expense_type=kind, is_reviewed=False)
         self.bank("-20.00", "DEBIT", expense_type=None, is_reviewed=True)
@@ -141,13 +176,18 @@ class SummaryTests(TestCase):
         self.assertEqual(
             Decimal(data["receivable"]), sum(Decimal(row["balance"]) for row in pending)
         )
-        expected = sorted(pending, key=lambda row: (-Decimal(row["balance"]), row["number"]))[:10]
-        self.assertEqual(data["top_houses"], [
-            {"number": row["number"], "balance": row["balance"]} for row in expected
-        ])
+        expected = sorted(
+            pending, key=lambda row: (-Decimal(row["balance"]), row["number"])
+        )[:10]
+        self.assertEqual(
+            data["top_houses"],
+            [{"number": row["number"], "balance": row["balance"]} for row in expected],
+        )
         self.assertEqual(len(data["top_houses"]), 10)
         self.assertEqual(list(Charge.objects.order_by("pk").values()), before_charges)
-        self.assertEqual(list(BankTransaction.objects.order_by("pk").values()), before_banks)
+        self.assertEqual(
+            list(BankTransaction.objects.order_by("pk").values()), before_banks
+        )
 
     def test_query_count_does_not_grow_with_houses_or_transactions(self):
         with self.assertNumQueries(6):
@@ -170,17 +210,28 @@ class SummaryTests(TestCase):
         self.bank("-1.00", "COMMISSION")
         self.bank("-0.16", "COMMISSION_VAT")
         self.bank("9000.00", expense_type=maintenance)
-        self.bank("-9999.00", "DEBIT", expense_type=maintenance,
-                  timestamp="2026-11-01T05:59:59+00:00")
-        self.bank("-9999.00", "DEBIT", expense_type=maintenance,
-                  timestamp="2026-12-01T06:00:00+00:00")
+        self.bank(
+            "-9999.00",
+            "DEBIT",
+            expense_type=maintenance,
+            timestamp="2026-11-01T05:59:59+00:00",
+        )
+        self.bank(
+            "-9999.00",
+            "DEBIT",
+            expense_type=maintenance,
+            timestamp="2026-12-01T06:00:00+00:00",
+        )
         before = list(BankTransaction.objects.order_by("pk").values())
         data = self.summary()
-        self.assertEqual(data["top_expenses"], [
-            {"name": "Servicios", "total": "200.00"},
-            {"name": "Mantenimiento", "total": "155.80"},
-            {"name": "Sin clasificar", "total": "21.16"},
-        ])
+        self.assertEqual(
+            data["top_expenses"],
+            [
+                {"name": "Servicios", "total": "200.00"},
+                {"name": "Mantenimiento", "total": "155.80"},
+                {"name": "Sin clasificar", "total": "21.16"},
+            ],
+        )
         self.assertEqual(data["expense"], "-376.96")
         self.assertEqual(
             sum(Decimal(row["total"]) for row in data["top_expenses"]),
@@ -194,23 +245,31 @@ class SummaryTests(TestCase):
         self.bank("40.00", "DEBIT", expense_type=kind)
         self.bank("-80.00", "DEBIT")
         data = self.summary()
-        self.assertEqual(data["top_expenses"], [
-            {"name": "Sin clasificar", "total": "80.00"},
-            {"name": "Ajustes", "total": "60.00"},
-        ])
+        self.assertEqual(
+            data["top_expenses"],
+            [
+                {"name": "Sin clasificar", "total": "80.00"},
+                {"name": "Ajustes", "total": "60.00"},
+            ],
+        )
         self.assertEqual(data["expense"], "-140.00")
 
-    def test_expense_ranking_limits_to_ten_after_grouping_and_keeps_others_unchanged(self):
+    def test_expense_ranking_limits_to_ten_after_grouping_and_keeps_others_unchanged(
+        self,
+    ):
         self.charge(self.house, "123.45")
         self.bank("10.00")
         for index in range(12):
             kind = ExpenseType.objects.create(name=f"Gasto {index}")
             self.bank(str(-(index + 1)), "DEBIT", expense_type=kind)
         data = self.summary()
-        self.assertEqual(data["top_expenses"], [
-            {"name": f"Gasto {index}", "total": f"{index + 1}.00"}
-            for index in range(11, 1, -1)
-        ])
+        self.assertEqual(
+            data["top_expenses"],
+            [
+                {"name": f"Gasto {index}", "total": f"{index + 1}.00"}
+                for index in range(11, 1, -1)
+            ],
+        )
         self.assertEqual(data["income"], "10.00")
         self.assertEqual(data["expense"], "-78.00")
         self.assertEqual(data["pending_expenses"], "-78.00")
@@ -227,5 +286,6 @@ class SummaryTests(TestCase):
         self.bank("-999.00", "DEBIT", timestamp="2026-11-01T05:59:59+00:00")
         self.bank("-999.00", "DEBIT", timestamp="2026-12-01T06:00:00+00:00")
         self.assertEqual(
-            self.summary()["top_expenses"], [{"name": "Sin clasificar", "total": "30.00"}]
+            self.summary()["top_expenses"],
+            [{"name": "Sin clasificar", "total": "30.00"}],
         )
