@@ -178,32 +178,73 @@ class BankZipTests(SimpleTestCase):
             parsed.transaction_timestamp, datetime(2026, 10, 29, 5, 59, 59, tzinfo=UTC)
         )
 
+    def test_spanish_months(self):
+        for month, abbreviation in enumerate(
+            (
+                "Ene",
+                "Feb",
+                "Mar",
+                "Abr",
+                "May",
+                "Jun",
+                "Jul",
+                "Ago",
+                "Sep",
+                "Oct",
+                "Nov",
+                "Dic",
+            ),
+            1,
+        ):
+            with self.subTest(month=abbreviation):
+                record = read_bank_zip(
+                    bank_zip(
+                        [bank_row(day=f"01-{abbreviation}-2026", clock="12:00:00")]
+                    ),
+                    "canonical",
+                )[0]
+                self.assertEqual(
+                    record.transaction_timestamp,
+                    datetime(2026, month, 1, 18, tzinfo=UTC),
+                )
+
     def test_invalid_fields_and_unknown_formats(self):
-        for changes in [
-            {1: "31-Feb-2026"},
-            {2: "24:00:00"},
-            {3: ""},
-            {4: "SPEI Recibido: \x00"},
-            {1: "31-Dec-9999"},
-            {5: "1.00"},
-            {6: "NaN"},
-            {6: "1.001"},
-            {6: "0.00"},
-            {6: "-1.00"},
-            {7: "Infinity"},
-            {1: "03-Apr-2022", 2: "02:30:00"},
-            {1: "30-Oct-2022", 2: "01:30:00"},
+        invalid_timestamp = "Fecha u hora bancaria inválida."
+        invalid_amount = "Importe o saldo inválido; se requieren dos decimales."
+        invalid_local_time = "La hora bancaria es ambigua o inexistente."
+        for changes, message in [
+            ({1: "31-Feb-2026"}, invalid_timestamp),
+            ({2: "24:00:00"}, invalid_timestamp),
+            ({3: ""}, "Secuencia, recibo o concepto bancario inválidos."),
+            ({4: "SPEI Recibido: \x00"}, "El TXT contiene caracteres no permitidos."),
+            ({1: "31-Dic-9999"}, "Fecha bancaria fuera del rango permitido."),
+            ({5: "1.00"}, "Debe existir exclusivamente un cargo o un abono."),
+            ({6: "NaN"}, invalid_amount),
+            ({6: "1.001"}, invalid_amount),
+            ({6: "0.00"}, "El importe debe ser positivo."),
+            ({6: "-1.00"}, invalid_amount),
+            ({7: "Infinity"}, invalid_amount),
+            ({1: "03-Abr-2022", 2: "02:30:00"}, invalid_local_time),
+            ({1: "30-Oct-2022", 2: "01:30:00"}, invalid_local_time),
         ]:
             with self.subTest(changes=changes):
                 row = bank_row()
                 for key, value in changes.items():
                     row[key] = value
-                with self.assertRaises(BankImportError):
+                with self.assertRaises(BankImportError) as error:
                     read_bank_zip(bank_zip([row]), "canonical")
-        with self.assertRaises(BankImportError):
+                self.assertEqual(error.exception.detail, message)
+        with self.assertRaises(BankImportError) as error:
             read_bank_zip(bank_zip(headers=HEADERS[::-1]), "canonical")
-        with self.assertRaises(BankImportError):
+        self.assertEqual(
+            error.exception.detail,
+            "Se esperaba una línea informativa y los encabezados bancarios en la segunda línea.",
+        )
+        with self.assertRaises(BankImportError) as error:
             read_bank_zip(bank_zip([bank_row(), bank_row()]), "canonical")
+        self.assertEqual(
+            error.exception.detail, "Identidad bancaria duplicada dentro del archivo."
+        )
 
     def test_header_and_crc_validation(self):
         for rows in [[], [bank_row() + ["extra"]], [bank_row(), []]]:
