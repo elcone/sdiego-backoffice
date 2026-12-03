@@ -99,11 +99,13 @@ no usar `set -x`, ni secretos como argumentos o dentro del historial de shell.
 - `SECURE_HSTS_SECONDS`: valor explícitamente aprobado.
 - `STATIC_ROOT`: ruta absoluta `.../releases/<par>/static` del release correspondiente.
 - `MEDIA_ROOT=/srv/sdiego-backoffice/shared/private-media`.
-- `EMAIL_BACKEND`: dummy explícito para esta etapa; envío deshabilitado temporalmente.
+- `EMAIL_BACKEND`: dummy explícito para operar sin correo.
   SMTP sigue siendo el valor predeterminado si no se define esta variable y exige
   `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` y
   `DEFAULT_FROM_EMAIL` reales y no vacíos. No reutilizar secretos de otros proyectos.
-  `check --deploy` identifica dummy como mail.E001; no se silencia ese check.
+  El preflight de producción excluye únicamente `mail.E001` cuando el backend
+  predeterminado efectivo es dummy. La excepción dura solo lo que dura el proceso
+  de preflight.
 
 El módulo productivo exige estas variables del proceso, ignora el `.env` local,
 impone DEBUG=False, cookies Secure, redirección HTTPS y confianza del esquema
@@ -205,8 +207,12 @@ No ejecutar mientras haya bloqueos ni sin autorización de despliegue.
    predeterminados del owner conceden DML al rol runtime. Verificar que `sdiego_app`
    no puede crear/alterar tablas ni asumir el owner. No ejecutar pruebas Django
    contra la base real ni comandos de importación histórica.
-10. Con el entorno runtime, ejecutar `check`, `check --deploy`, `migrate --check` y
-    comprobación de conexión/rol. Para `collectstatic --noinput`, usar una unidad
+10. Con el entorno runtime, ejecutar `check`, el preflight de despliegue,
+    `migrate --check` y la comprobación de conexión/rol. Ejecutar el preflight
+    desde el backend del release, con el mismo entorno protegido y usuario que
+    el servicio, mediante `.venv/bin/python -m deploy.check_production`.
+    Las advertencias HSTS siguen visibles y cualquier otro error detiene la
+    publicación. Para `collectstatic --noinput`, usar una unidad
     de instalación root con el entorno protegido y el STATIC_ROOT del nuevo release;
     el runtime no necesita escribir allí. Dejar estáticos públicos root-owned y legibles
     por Caddy. No publicar si falla un check o no se resolvió el estado inicial.

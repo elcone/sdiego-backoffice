@@ -213,9 +213,16 @@ Después, en este orden y con las pausas indicadas:
    sdiego_manage /etc/sdiego-backoffice/migration.env migrate --plan
    # Incluye core.0003 intacta y sus dos configuraciones aceptadas.
    sdiego_manage /etc/sdiego-backoffice/migration.env migrate --noinput
-   sdiego_manage /etc/sdiego-backoffice/backend.env check --deploy
+   sdiego_manage /etc/sdiego-backoffice/backend.env check
+   sudo systemd-run --quiet --wait --pipe --collect --uid=sdiego-backoffice \
+     --property=EnvironmentFile=/etc/sdiego-backoffice/backend.env \
+     --working-directory="$release/backend" \
+     "$release/backend/.venv/bin/python" -m deploy.check_production
    sdiego_manage /etc/sdiego-backoffice/backend.env migrate --check
    ```
+
+   El preflight ejecuta las comprobaciones de despliegue y excluye únicamente
+   `mail.E001` durante ese proceso cuando el backend efectivo es dummy.
 
    Ejecutar migrate normalmente, sin --fake ni limpieza de core.0003. No crear
    administradores ni cargar fixtures o ejecutar comandos de importación.
